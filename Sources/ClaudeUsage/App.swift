@@ -81,60 +81,132 @@ struct ContentView: View {
     }
 }
 
-struct Card: View {
+enum Theme {
+    static let clay = Color(red: 0.851, green: 0.467, blue: 0.341)      // Claude terracotta
+    static let clayDeep = Color(red: 0.69, green: 0.33, blue: 0.21)
+    static let sand = Color(red: 0.80, green: 0.70, blue: 0.58)
+    static let stone = Color(red: 0.62, green: 0.60, blue: 0.55)
+    static let card = Color.primary.opacity(0.055)
+}
+
+struct Panel<Content: View>: View {
+    @ViewBuilder var content: Content
+    var body: some View {
+        content.padding(12).frame(maxWidth: .infinity, alignment: .leading)
+            .background(Theme.card, in: RoundedRectangle(cornerRadius: 12))
+    }
+}
+
+struct Stat: View {
     let title: String, t: Totals
     var body: some View {
-        VStack(alignment: .leading, spacing: 3) {
+        VStack(alignment: .leading, spacing: 2) {
             Text(title).font(.caption).foregroundStyle(.secondary)
-            Text(fmtCost(t.cost)).font(.title3.bold().monospacedDigit())
-            Text("\(fmtTokens(t.active)) tok · \(t.messages) msgs").font(.caption2).foregroundStyle(.secondary)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading).padding(10)
-        .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 8))
+            Text(fmtCost(t.cost)).font(.system(.headline, design: .rounded).monospacedDigit())
+            Text(fmtTokens(t.active)).font(.caption2).foregroundStyle(.tertiary)
+        }.frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+struct Ring: View {
+    let progress: Double, label: String, sub: String
+    var body: some View {
+        ZStack {
+            Circle().stroke(Theme.clay.opacity(0.18), lineWidth: 9)
+            Circle().trim(from: 0, to: max(0.02, progress))
+                .stroke(Theme.clay, style: StrokeStyle(lineWidth: 9, lineCap: .round))
+                .rotationEffect(.degrees(-90))
+            VStack(spacing: 0) {
+                Text(label).font(.system(.callout, design: .rounded).bold().monospacedDigit())
+                Text(sub).font(.system(size: 9)).foregroundStyle(.secondary)
+            }
+        }.frame(width: 74, height: 74)
     }
 }
 
 struct Overview: View {
     let s: Snapshot
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            if let b = s.block {
-                VStack(alignment: .leading, spacing: 4) {
-                    HStack {
-                        Label("Current 5-hour window", systemImage: "timer").font(.caption.bold())
-                        Spacer()
-                        Text("resets \(b.end.formatted(.relative(presentation: .named)))").font(.caption).foregroundStyle(.secondary)
+        VStack(spacing: 10) {
+            // Hero: today + 5-hour window
+            Panel {
+                HStack(spacing: 14) {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("TODAY").font(.caption2.weight(.semibold)).tracking(1).foregroundStyle(Theme.clay)
+                        Text(fmtCost(s.today.cost))
+                            .font(.system(size: 34, weight: .semibold, design: .rounded).monospacedDigit())
+                        Text("\(fmtTokens(s.today.active)) tokens · \(s.today.messages) requests")
+                            .font(.caption).foregroundStyle(.secondary)
                     }
-                    ProgressView(value: min(1, Date().timeIntervalSince(b.start) / (5 * 3600)))
-                    Text("\(fmtTokens(b.totals.active)) tokens · \(fmtCost(b.totals.cost)) · \(b.totals.messages) msgs")
-                        .font(.caption).foregroundStyle(.secondary)
+                    Spacer()
+                    if let b = s.block {
+                        let left = max(0, b.end.timeIntervalSinceNow)
+                        Ring(progress: 1 - left / (5 * 3600),
+                             label: "\(Int(left) / 3600)h \(Int(left) % 3600 / 60)m", sub: "left in window")
+                    } else {
+                        Ring(progress: 0, label: "Idle", sub: "no window")
+                    }
                 }
-                .padding(10).background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 8))
-            } else {
-                Text("No active 5-hour window").font(.caption).foregroundStyle(.secondary)
             }
-            Grid(horizontalSpacing: 8, verticalSpacing: 8) {
-                GridRow { Card(title: "Today", t: s.today); Card(title: "Last 7 days", t: s.week) }
-                GridRow { Card(title: "Last 30 days", t: s.month); Card(title: "All time", t: s.all) }
+            // Period stats
+            Panel {
+                HStack { Stat(title: "7 days", t: s.week); Divider().frame(height: 34)
+                         Stat(title: "30 days", t: s.month); Divider().frame(height: 34)
+                         Stat(title: "All time", t: s.all) }
             }
-            Text("Daily cost · 30 days").font(.caption).foregroundStyle(.secondary)
-            Chart(s.days) { d in
-                BarMark(x: .value("Day", d.day, unit: .day), y: .value("Cost", d.totals.cost))
-                    .foregroundStyle(Color.orange.gradient)
+            // Daily chart
+            Panel {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Daily cost").font(.caption).foregroundStyle(.secondary)
+                    let days = Array(s.days.suffix(14))
+                    Chart(days) { d in
+                        BarMark(x: .value("Day", d.day, unit: .day), y: .value("Cost", d.totals.cost), width: .fixed(14))
+                            .foregroundStyle(Calendar.current.isDateInToday(d.day) ? Theme.clay : Theme.clay.opacity(0.35))
+                            .cornerRadius(3)
+                    }
+                    .chartXAxis { AxisMarks(values: .stride(by: .day, count: 3)) { _ in
+                        AxisValueLabel(format: .dateTime.day(), centered: true).font(.system(size: 9)) } }
+                    .chartYAxis { AxisMarks(position: .trailing, values: .automatic(desiredCount: 3)) { _ in
+                        AxisGridLine(stroke: StrokeStyle(lineWidth: 0.5)).foregroundStyle(.quaternary)
+                        AxisValueLabel(format: FloatingPointFormatStyle<Double>.Currency(code: "USD").precision(.fractionLength(0)))
+                            .font(.system(size: 9)) } }
+                    .frame(height: 100)
+                }
             }
-            .chartYAxis { AxisMarks(position: .leading) { AxisValueLabel(format: FloatingPointFormatStyle<Double>.Currency(code: "USD").precision(.fractionLength(0))) } }
-            .frame(height: 110)
-            Text("Today's token breakdown").font(.caption).foregroundStyle(.secondary)
-            VStack(spacing: 4) {
-                row("Input", s.today.input); row("Output", s.today.output)
-                row("Cache write", s.today.cacheWrite); row("Cache read", s.today.cacheRead)
-                HStack { Text("Cache hit rate").font(.caption); Spacer()
-                    Text(String(format: "%.0f%%", s.today.cacheHitRate * 100)).font(.caption.monospacedDigit()) }
+            // Token mix
+            Panel {
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack {
+                        Text("Token mix today").font(.caption).foregroundStyle(.secondary)
+                        Spacer()
+                        Text(String(format: "%.0f%% cached", s.today.cacheHitRate * 100))
+                            .font(.caption.weight(.medium)).foregroundStyle(Theme.clay)
+                    }
+                    let parts: [(String, Int, Color)] = [
+                        ("Input", s.today.input, Theme.clay), ("Output", s.today.output, Theme.clayDeep),
+                        ("Cache write", s.today.cacheWrite, Theme.sand), ("Cache read", s.today.cacheRead, Theme.stone.opacity(0.45))]
+                    let total = max(1, parts.reduce(0) { $0 + $1.1 })
+                    GeometryReader { g in
+                        HStack(spacing: 2) {
+                            ForEach(parts, id: \.0) { p in
+                                if p.1 > 0 { Capsule().fill(p.2).frame(width: max(4, g.size.width * CGFloat(p.1) / CGFloat(total))) }
+                            }
+                        }
+                    }.frame(height: 8).clipShape(Capsule())
+                    HStack {
+                        ForEach(parts, id: \.0) { p in
+                            HStack(spacing: 4) {
+                                Circle().fill(p.2).frame(width: 7, height: 7)
+                                VStack(alignment: .leading, spacing: 0) {
+                                    Text(p.0).font(.system(size: 9)).foregroundStyle(.secondary)
+                                    Text(fmtTokens(p.1)).font(.caption2.monospacedDigit())
+                                }
+                            }.frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                    }
+                }
             }
         }
-    }
-    func row(_ n: String, _ v: Int) -> some View {
-        HStack { Text(n).font(.caption); Spacer(); Text(fmtTokens(v)).font(.caption.monospacedDigit()) }
     }
 }
 
@@ -151,7 +223,7 @@ struct NameList: View {
                         Spacer()
                         Text(fmtCost(i.totals.cost)).font(.callout.bold().monospacedDigit())
                     }
-                    ProgressView(value: i.totals.cost, total: max(maxC, 0.0001)).tint(.orange)
+                    ProgressView(value: i.totals.cost, total: max(maxC, 0.0001)).tint(Theme.clay)
                     Text("\(fmtTokens(i.totals.active)) tok · cache read \(fmtTokens(i.totals.cacheRead)) · \(i.totals.messages) msgs · \(i.last.formatted(.relative(presentation: .named)))")
                         .font(.caption2).foregroundStyle(.secondary)
                 }
