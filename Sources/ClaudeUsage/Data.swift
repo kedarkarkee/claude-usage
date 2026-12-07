@@ -6,8 +6,12 @@ struct Entry {
     let model: String
     let project: String
     let session: String
-    let input: Int, output: Int, cacheWrite: Int, cacheRead: Int
-    var cost: Double { Pricing.cost(model: model, input: input, output: output, cacheWrite: cacheWrite, cacheRead: cacheRead) }
+    let fast: Bool
+    let input: Int, output: Int
+    /// Total cache writes; `cacheWrite1h` is the part written with the 1-hour TTL (billed at 2x input).
+    let cacheWrite: Int, cacheWrite1h: Int
+    let cacheRead: Int
+    var cost: Double { Pricing.cost(self) }
 }
 
 struct Totals {
@@ -25,18 +29,46 @@ struct Totals {
     }
 }
 
-/// USD per million tokens. Estimates only; edit to match your plan/pricing.
+/// Anthropic API list prices, USD per million tokens. Edit to match your pricing.
+/// Cache writes are 1.25x input (5-minute TTL) or 2x input (1-hour TTL); fast mode is 2x.
 enum Pricing {
-    struct Rate { let input, output, write, read: Double }
-    static func rate(_ model: String) -> Rate {
+    struct Rate { let input, output, read: Double }
+    /// Checked in order, first substring match wins, so more specific ids come first.
+    static let table: [(String, Rate)] = [
+        ("fable-5-2",   Rate(input: 8,    output: 40,   read: 0.20)),
+        ("mythos-5-2",  Rate(input: 8,    output: 40,   read: 0.20)),
+        ("fable-5-1",   Rate(input: 10,   output: 50,   read: 0.25)),
+        ("mythos-5-1",  Rate(input: 10,   output: 50,   read: 0.25)),
+        ("fable",       Rate(input: 10,   output: 50,   read: 1.00)),
+        ("mythos",      Rate(input: 10,   output: 50,   read: 1.00)),
+        ("opus-5-5",    Rate(input: 4,    output: 20,   read: 0.20)),
+        ("opus-5",      Rate(input: 5,    output: 25,   read: 0.50)),
+        ("opus-4-8",    Rate(input: 5,    output: 25,   read: 0.50)),
+        ("opus-4-7",    Rate(input: 5,    output: 25,   read: 0.50)),
+        ("opus-4-6",    Rate(input: 5,    output: 25,   read: 0.50)),
+        ("opus-4-5",    Rate(input: 5,    output: 25,   read: 0.50)),
+        ("opus",        Rate(input: 15,   output: 75,   read: 1.50)),  // Opus 4.1 and older
+        ("sonnet-5-5",  Rate(input: 2,    output: 10,   read: 0.10)),
+        ("sonnet-5",    Rate(input: 2,    output: 10,   read: 0.20)),
+        ("haiku-5-5",   Rate(input: 0.10, output: 0.50, read: 0.01)),
+        ("haiku-4",     Rate(input: 1,    output: 5,    read: 0.10)),
+        ("3-5-haiku",   Rate(input: 0.80, output: 4,    read: 0.08)),
+        ("haiku",       Rate(input: 0.25, output: 1.25, read: 0.03)),
+    ]
+    static let fallback = Rate(input: 3, output: 15, read: 0.30) // Sonnet 4.x / 3.x
+
+    static func rate(_ model: String, prompt: Int) -> Rate {
         let m = model.lowercased()
-        if m.contains("opus")   { return Rate(input: 15, output: 75, write: 18.75, read: 1.5) }
-        if m.contains("haiku")  { return Rate(input: 1,  output: 5,  write: 1.25,  read: 0.1) }
-        return Rate(input: 3, output: 15, write: 3.75, read: 0.3) // sonnet / default
+        // Haiku 5.5 is priced higher for prompts over 100K tokens.
+        if m.contains("haiku-5-5"), prompt > 100_000 { return Rate(input: 0.50, output: 2.50, read: 0.05) }
+        return table.first { m.contains($0.0) }?.1 ?? fallback
     }
-    static func cost(model: String, input: Int, output: Int, cacheWrite: Int, cacheRead: Int) -> Double {
-        let r = rate(model)
-        return (Double(input) * r.input + Double(output) * r.output + Double(cacheWrite) * r.write + Double(cacheRead) * r.read) / 1_000_000
+    static func cost(_ e: Entry) -> Double {
+        let r = rate(e.model, prompt: e.input + e.cacheWrite + e.cacheRead)
+        let w5 = e.cacheWrite - e.cacheWrite1h
+        let usd = Double(e.input) * r.input + Double(e.output) * r.output + Double(e.cacheRead) * r.read
+            + Double(w5) * r.input * 1.25 + Double(e.cacheWrite1h) * r.input * 2
+        return usd / 1_000_000 * (e.fast ? 2 : 1)
     }
 }
 
@@ -87,10 +119,14 @@ enum Loader {
             let id = (msg["id"] as? String ?? UUID().uuidString) + "|" + (o["requestId"] as? String ?? "")
             let cwd = o["cwd"] as? String
             let project = cwd.map { ($0 as NSString).lastPathComponent } ?? fallbackProject
+            let cacheWrite = u["cache_creation_input_tokens"] as? Int ?? 0
+            let breakdown = u["cache_creation"] as? [String: Any]
             out.append(Entry(id: id, date: d, model: model, project: project,
                              session: o["sessionId"] as? String ?? url.deletingPathExtension().lastPathComponent,
+                             fast: u["speed"] as? String == "fast",
                              input: u["input_tokens"] as? Int ?? 0, output: u["output_tokens"] as? Int ?? 0,
-                             cacheWrite: u["cache_creation_input_tokens"] as? Int ?? 0,
+                             cacheWrite: cacheWrite,
+                             cacheWrite1h: min(cacheWrite, breakdown?["ephemeral_1h_input_tokens"] as? Int ?? 0),
                              cacheRead: u["cache_read_input_tokens"] as? Int ?? 0))
         }
         return out

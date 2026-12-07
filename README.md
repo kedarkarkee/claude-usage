@@ -4,7 +4,7 @@ A tiny macOS menu bar app that shows your [Claude Code](https://claude.com/claud
 
 The menu bar shows today's tokens and cost (e.g. `1.2M · $3.40`). Click it for the dashboard:
 
-- **Overview** – current 5-hour window, today / 7d / 30d / all-time totals, 30-day cost chart, token breakdown and cache hit rate
+- **Overview** – current 5-hour window (all sessions combined), today / 7d / 30d / all-time totals, 30-day cost chart, token breakdown and cache hit rate
 - **Projects** – cost and tokens per project
 - **Models** – cost and tokens per model
 - **Log** – the 40 most recent requests
@@ -41,6 +41,6 @@ gh release create v1.0.0 ClaudeUsage.zip --title "v1.0.0" --notes "Release notes
 
 ## Notes
 
-- Costs are estimates at API list prices, by model family. Edit `Pricing` in `Sources/ClaudeUsage/Data.swift` to change them. On a Pro/Max plan, treat the dollars as relative usage, not a bill.
+- Costs use Anthropic API list prices per model (including 5-minute vs 1-hour cache-write rates and fast mode), so they match the session cost Claude Code reports. Edit `Pricing.table` in `Sources/ClaudeUsage/Data.swift` when prices change. On a Pro/Max plan, treat the dollars as relative usage, not a bill.
 - The 5-hour window is an approximation (starts at the hour of your first message). Your real plan quota is not stored locally.
 - Only Claude Code usage is counted, not claude.ai chat.

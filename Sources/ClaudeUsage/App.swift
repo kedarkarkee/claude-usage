@@ -128,15 +128,23 @@ struct Overview: View {
     let s: Snapshot
     var body: some View {
         VStack(spacing: 10) {
-            // Hero: today + 5-hour window
+            // Hero: current 5-hour window, across every session running at once
             Panel {
                 HStack(spacing: 14) {
                     VStack(alignment: .leading, spacing: 3) {
-                        Text("TODAY").font(.caption2.weight(.semibold)).tracking(1).foregroundStyle(Theme.clay)
-                        Text(fmtCost(s.today.cost))
-                            .font(.system(size: 34, weight: .semibold, design: .rounded).monospacedDigit())
-                        Text("\(fmtTokens(s.today.active)) tokens · \(s.today.messages) requests")
-                            .font(.caption).foregroundStyle(.secondary)
+                        Text("CURRENT 5-HOUR WINDOW").font(.caption2.weight(.semibold)).tracking(1).foregroundStyle(Theme.clay)
+                        if let b = s.block {
+                            Text(fmtCost(b.totals.cost))
+                                .font(.system(size: 34, weight: .semibold, design: .rounded).monospacedDigit())
+                            Text("\(fmtTokens(b.totals.active)) tokens · \(b.totals.messages) requests")
+                                .font(.caption).foregroundStyle(.secondary)
+                            Text("\(b.start.formatted(date: .omitted, time: .shortened)) – \(b.end.formatted(date: .omitted, time: .shortened))")
+                                .font(.caption2).foregroundStyle(.tertiary)
+                        } else {
+                            Text(fmtCost(0))
+                                .font(.system(size: 34, weight: .semibold, design: .rounded).monospacedDigit())
+                            Text("No activity in the last 5 hours").font(.caption).foregroundStyle(.secondary)
+                        }
                     }
                     Spacer()
                     if let b = s.block {
@@ -150,7 +158,8 @@ struct Overview: View {
             }
             // Period stats
             Panel {
-                HStack { Stat(title: "7 days", t: s.week); Divider().frame(height: 34)
+                HStack { Stat(title: "Today", t: s.today); Divider().frame(height: 34)
+                         Stat(title: "7 days", t: s.week); Divider().frame(height: 34)
                          Stat(title: "30 days", t: s.month); Divider().frame(height: 34)
                          Stat(title: "All time", t: s.all) }
             }
